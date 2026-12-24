@@ -1,21 +1,26 @@
 import { APPS_SCRIPT_URL, SESSION_KEY, STORAGE_KEY } from "../config";
+import { MAX_SCORE, QUESTIONS } from "../data/assessment";
 import type {
   AnswerValue,
   ContactSubmission,
   DiagnosticRecord,
+  FunnelEventName,
 } from "../types";
-import { calculateScore, generateDemoRecords, getMaturityLevel } from "../utils/scoring";
+import {
+  calculateScore,
+  computeInternalLeadScore,
+  getMaturityLevel,
+  getTopBottlenecks,
+} from "../utils/scoring";
 
-export function isRemoteMode(): boolean {
-  return APPS_SCRIPT_URL.trim().length > 0;
-}
+const FUNNEL_STORAGE_KEY = "itiers_outbound_funnel_events_v1";
 
 export function createSessionId(): string {
   const randomPart =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `it-${randomPart}`;
+  return `it-out-${randomPart}`;
 }
 
 export function getOrCreateSessionId(): string {
@@ -37,9 +42,47 @@ export function resetSessionId(): string {
   try {
     localStorage.setItem(SESSION_KEY, created);
   } catch {
-    // Ignore storage errors in restricted browsing contexts
+    // Ignore storage errors
   }
   return created;
+}
+
+export function trackFunnelEvent(
+  sessionId: string,
+  event: FunnelEventName,
+  meta?: Record<string, unknown>,
+): void {
+  try {
+    const raw = localStorage.getItem(FUNNEL_STORAGE_KEY);
+    const list: unknown[] = raw ? (JSON.parse(raw) as unknown[]) : [];
+    const next = [
+      ...(Array.isArray(list) ? list : []).slice(-99),
+      {
+        sessionId,
+        event,
+        timestamp: new Date().toISOString(),
+        ...(meta ?? {}),
+      },
+    ];
+    localStorage.setItem(FUNNEL_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (APPS_SCRIPT_URL.trim().length > 0) {
+    void fetch(APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "trackFunnel",
+        sessionId,
+        event,
+        timestamp: new Date().toISOString(),
+        meta: meta ?? {},
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  }
 }
 
 function readLocalRecords(): DiagnosticRecord[] {
@@ -47,15 +90,7 @@ function readLocalRecords(): DiagnosticRecord[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is DiagnosticRecord =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as DiagnosticRecord).sessionId === "string" &&
-        typeof (item as DiagnosticRecord).score === "number" &&
-        Array.isArray((item as DiagnosticRecord).answers),
-    );
+    return Array.isArray(parsed) ? (parsed as DiagnosticRecord[]) : [];
   } catch {
     return [];
   }
@@ -65,7 +100,7 @@ function writeLocalRecords(records: DiagnosticRecord[]): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
   } catch {
-    // Ignore storage quota errors
+    // Ignore storage errors
   }
 }
 
@@ -75,6 +110,9 @@ export async function saveDiagnosticResult(
 ): Promise<DiagnosticRecord> {
   const score = calculateScore(answers);
   const levelDef = getMaturityLevel(score);
+  const bottlenecks = getTopBottlenecks(answers, 3);
+  const leadScore = computeInternalLeadScore(score, answers, null);
+
   const record: DiagnosticRecord = {
     sessionId,
     timestamp: new Date().toISOString(),
@@ -82,11 +120,12 @@ export async function saveDiagnosticResult(
     score,
     level: levelDef.level,
     levelName: levelDef.name,
+    bottlenecks,
+    leadScore,
     contactSubmitted: false,
-    isDemo: false,
+    emailSent: false,
   };
 
-  // Always keep a local backup copy for immediate UX resilience
   const existing = readLocalRecords();
   const idx = existing.findIndex((item) => item.sessionId === sessionId);
   if (idx >= 0) {
@@ -96,12 +135,13 @@ export async function saveDiagnosticResult(
   }
   writeLocalRecords(existing);
 
-  if (isRemoteMode()) {
-    const response = await fetch(APPS_SCRIPT_URL, {
+  if (APPS_SCRIPT_URL.trim().length > 0) {
+    void fetch(APPS_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
         action: "saveResult",
+        origen: "outbound",
         sessionId: record.sessionId,
         timestamp: record.timestamp,
         puntaje: record.score,
@@ -109,10 +149,7 @@ export async function saveDiagnosticResult(
         nombreNivel: record.levelName,
         respuestas: record.answers,
       }),
-    });
-    if (!response.ok) {
-      throw new Error("No se pudo registrar el resultado en el servidor.");
-    }
+    }).catch(() => {});
   }
 
   return record;
@@ -122,12 +159,47 @@ export async function saveDiagnosticContact(
   record: DiagnosticRecord,
   contact: ContactSubmission,
 ): Promise<DiagnosticRecord> {
+  const levelDef = getMaturityLevel(record.score);
+  const leadScore = computeInternalLeadScore(
+    record.score,
+    record.answers,
+    contact.fleetUnits,
+  );
+
+  const response = await fetch("/api/send-diagnosis", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: contact.name.trim(),
+      company: contact.company.trim(),
+      email: contact.email.trim(),
+      fleetUnits: contact.fleetUnits,
+      score: record.score,
+      maxScore: MAX_SCORE,
+      level: record.level,
+      levelName: record.levelName,
+      nextSteps: [...levelDef.nextSteps],
+      bottlenecks: record.bottlenecks,
+      answers: record.answers,
+      questionTexts: QUESTIONS.map((q) => q.text),
+      leadPriority: leadScore.priority,
+      leadReason: leadScore.reason,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error("No se pudo enviar el diagnóstico a tu correo.");
+  }
+
   const updated: DiagnosticRecord = {
     ...record,
+    contactName: contact.name.trim(),
     company: contact.company.trim(),
     email: contact.email.trim(),
     fleetUnits: contact.fleetUnits,
+    leadScore,
     contactSubmitted: true,
+    emailSent: true,
   };
 
   const existing = readLocalRecords();
@@ -139,113 +211,26 @@ export async function saveDiagnosticContact(
   }
   writeLocalRecords(existing);
 
-  if (isRemoteMode()) {
-    const response = await fetch(APPS_SCRIPT_URL, {
+  if (APPS_SCRIPT_URL.trim().length > 0) {
+    void fetch(APPS_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
         action: "saveContact",
+        origen: "outbound",
         sessionId: updated.sessionId,
+        nombre: updated.contactName,
         empresa: updated.company,
         email: updated.email,
         unidades: updated.fleetUnits ?? "",
         puntaje: updated.score,
         nivel: updated.level,
         nombreNivel: updated.levelName,
+        prioridad: updated.leadScore.priority,
         respuestas: updated.answers,
       }),
-    });
-    if (!response.ok) {
-      throw new Error("No se pudo enviar el diagnóstico a tu correo.");
-    }
+    }).catch(() => {});
   }
 
   return updated;
-}
-
-function normalizeRemoteRecord(raw: Record<string, unknown>, idx: number): DiagnosticRecord {
-  const rawAnswers = Array.isArray(raw.respuestas)
-    ? raw.respuestas
-    : Array.isArray(raw.answers)
-      ? raw.answers
-      : [];
-  const answers = rawAnswers
-    .slice(0, 10)
-    .map((val) => {
-      const n = Number(val);
-      return (n >= 0 && n <= 3 ? Math.round(n) : 0) as AnswerValue;
-    });
-  const scoreRaw = Number(raw.puntaje ?? raw.score);
-  const score = Number.isFinite(scoreRaw) ? scoreRaw : calculateScore(answers);
-  const levelDef = getMaturityLevel(score);
-  const unitsVal = raw.unidades ?? raw.fleetUnits;
-  const parsedUnits =
-    unitsVal === "" || unitsVal === null || unitsVal === undefined
-      ? null
-      : Number.isFinite(Number(unitsVal))
-        ? Number(unitsVal)
-        : null;
-
-  return {
-    sessionId: String(raw.sessionId ?? `remote-${idx}`),
-    timestamp: String(raw.timestamp ?? raw.fecha ?? new Date().toISOString()),
-    answers,
-    score,
-    level: levelDef.level,
-    levelName: String(raw.nombreNivel ?? raw.levelName ?? levelDef.name),
-    company: raw.empresa ? String(raw.empresa) : raw.company ? String(raw.company) : undefined,
-    email: raw.email ? String(raw.email) : undefined,
-    fleetUnits: parsedUnits,
-    contactSubmitted: Boolean(raw.email),
-    isDemo: false,
-  };
-}
-
-export async function fetchAllRecords(): Promise<DiagnosticRecord[]> {
-  if (!isRemoteMode()) {
-    return readLocalRecords();
-  }
-
-  const response = await fetch(APPS_SCRIPT_URL, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-  });
-
-  if (!response.ok) {
-    throw new Error("No se pudieron actualizar los datos de la sala.");
-  }
-
-  const data: unknown = await response.json();
-  let rawList: unknown[] = [];
-
-  if (Array.isArray(data)) {
-    rawList = data;
-  } else if (data && typeof data === "object") {
-    const obj = data as Record<string, unknown>;
-    if (Array.isArray(obj.records)) {
-      rawList = obj.records;
-    } else if (Array.isArray(obj.results)) {
-      rawList = obj.results;
-    } else if (Array.isArray(obj.data)) {
-      rawList = obj.data;
-    }
-  }
-
-  return rawList
-    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
-    .map(normalizeRemoteRecord);
-}
-
-export function addDemoRecordsLocal(): DiagnosticRecord[] {
-  const existing = readLocalRecords().filter((record) => !record.isDemo);
-  const demo = generateDemoRecords();
-  const next = [...existing, ...demo];
-  writeLocalRecords(next);
-  return next;
-}
-
-export function clearDemoRecordsLocal(): DiagnosticRecord[] {
-  const next = readLocalRecords().filter((record) => !record.isDemo);
-  writeLocalRecords(next);
-  return next;
 }

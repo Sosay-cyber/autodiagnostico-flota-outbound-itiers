@@ -1,97 +1,115 @@
-import { ArrowRight, Lock } from "lucide-react";
-import { MATURITY_LEVELS } from "../data/assessment";
+import { ArrowRight, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
+import { HERO_IMAGE_PATH } from "../config";
+import type { UrlLeadContext } from "../types";
 import { ItiersLogo } from "./ItiersLogo";
 
 interface WelcomeViewProps {
+  leadContext: UrlLeadContext;
   onStart: () => void;
-  onOpenPresenter: () => void;
 }
 
-export function WelcomeView({ onStart, onOpenPresenter }: WelcomeViewProps) {
+export function WelcomeView({ leadContext, onStart }: WelcomeViewProps) {
+  const customGreeting = leadContext.empresa
+    ? `Diagnóstico preparado para ${leadContext.empresa}`
+    : leadContext.nombre
+      ? `Hola ${leadContext.nombre} · Itiers Flota`
+      : "Itiers Flota · Telemetría & Operaciones";
+
   return (
-    <div className="min-h-[100svh] flex flex-col bg-white text-[#4D4D4D]">
-      <header className="w-full max-w-6xl mx-auto px-6 sm:px-8 py-5 flex items-center justify-between border-b border-[#4D4D4D]/10">
-        <ItiersLogo size="md" />
-        <span className="text-xs sm:text-sm text-[#4D4D4D]/70 whitespace-nowrap shrink-0">
-          Datos claros. Flota bajo control
-        </span>
+    <div className="min-h-[100svh] flex flex-col bg-[#0B1117] text-white">
+      <header className="w-full bg-white text-[#4D4D4D] border-b border-[#4D4D4D]/10">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 py-4 flex items-center justify-between gap-4">
+          <ItiersLogo size="md" />
+          <span className="text-xs sm:text-sm font-medium text-[#4D4D4D]/75 whitespace-nowrap shrink-0">
+            Itiers Flota · Datos claros
+          </span>
+        </div>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-6 sm:px-8 py-10 sm:py-16 lg:py-20 flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
-          <section className="lg:col-span-7 flex flex-col items-start animate-step-in">
-            <h1 className="text-[clamp(2rem,4vw,3.25rem)] leading-[1.1] font-bold tracking-[-0.025em] text-[#2B2B2B] text-balance max-w-[19ch] mb-5">
-              Autodiagnóstico de madurez de datos de flota
-            </h1>
+      <main className="flex-1 w-full flex items-center">
+        <div className="w-full max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-12 lg:py-14">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+            <section className="lg:col-span-7 flex flex-col items-start animate-step-in">
+              <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#38BDF8]/12 border border-[#38BDF8]/30 text-[#38BDF8] text-xs font-semibold tracking-wide uppercase mb-5">
+                {customGreeting}
+              </span>
 
-            <p className="text-base sm:text-lg leading-relaxed text-[#4D4D4D] max-w-[54ch] mb-8">
-              En 10 preguntas rápidas vas a saber exactamente qué tan bien
-              controlás los datos de tu flota. También te daremos algunas
-              recomendaciones.
-            </p>
+              <h1 className="text-[clamp(1.75rem,3.6vw,2.85rem)] leading-[1.12] font-bold tracking-[-0.025em] text-white text-balance mb-5">
+                Descubrí en 2 minutos tu nivel de madurez de datos y qué{" "}
+                <span className="text-[#FF4F00]">3 frenos</span> están
+                impactando en tu empresa para ser más competitiva hoy.
+              </h1>
 
-            <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-4">
-              <button
-                type="button"
-                onClick={onStart}
-                className="w-full sm:w-auto min-h-[54px] px-8 py-3.5 rounded-xl bg-[#FF4F00] hover:bg-[#E04600] active:scale-[0.99] text-white text-base font-semibold inline-flex items-center justify-center gap-2.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <span>Comenzar diagnóstico</span>
-                <ArrowRight className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
+              <p className="text-base sm:text-lg leading-relaxed text-slate-300 max-w-[56ch] mb-7">
+                Calcular el costo exacto de cada servicio exige cruzar
+                telemetría, mantenimiento y costos. Respondé 10 preguntas rápidas
+                y llevate un diagnóstico claro de tu operación.
+              </p>
 
-            <div className="mt-6 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-[#4D4D4D]/75">
-              <span className="tabular-nums">10 preguntas</span>
-            </div>
-          </section>
-
-          <aside
-            className="lg:col-span-5 rounded-2xl bg-[#F8F9FA] p-6 sm:p-8 border border-[#4D4D4D]/10 animate-fade-in"
-            aria-label="Niveles de evaluación"
-          >
-            <h2 className="text-sm font-semibold text-[#2B2B2B] mb-5">
-              Niveles de evaluación
-            </h2>
-            <ol className="divide-y divide-[#4D4D4D]/10">
-              {MATURITY_LEVELS.map((item) => (
-                <li
-                  key={item.level}
-                  className="py-3.5 first:pt-0 last:pb-0 flex items-baseline justify-between gap-4"
+              <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
+                <button
+                  type="button"
+                  onClick={onStart}
+                  className="w-full sm:w-auto min-h-[56px] px-8 py-4 rounded-xl bg-[#FF4F00] hover:bg-[#E04600] active:scale-[0.99] text-white text-base sm:text-lg font-semibold inline-flex items-center justify-center gap-2.5 shadow-lg shadow-[#FF4F00]/25 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <div className="flex items-baseline gap-3 min-w-0">
-                    <span
-                      className={`text-sm font-bold tabular-nums shrink-0 ${
-                        item.level === 4 ? "text-[#FF4F00]" : "text-[#4D4D4D]/70"
-                      }`}
-                    >
-                      0{item.level}
-                    </span>
-                    <span className="text-sm sm:text-base font-semibold text-[#2B2B2B] truncate">
-                      {item.name}
-                    </span>
-                  </div>
-                  <span className="text-xs sm:text-sm text-[#4D4D4D]/75 tabular-nums whitespace-nowrap shrink-0">
-                    {item.minScore}–{item.maxScore} pts
+                  <span>Comenzar diagnóstico</span>
+                  <ArrowRight className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs sm:text-sm text-slate-300/90 mb-7">
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-[#38BDF8]" aria-hidden="true" />
+                  10 preguntas · 2 minutos
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck
+                    className="w-4 h-4 text-[#38BDF8]"
+                    aria-hidden="true"
+                  />
+                  Sin registro previo para empezar
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2
+                    className="w-4 h-4 text-[#38BDF8]"
+                    aria-hidden="true"
+                  />
+                  Resultado inmediato + informe por mail
+                </span>
+              </div>
+
+              <p className="text-xs sm:text-sm text-slate-400 border-t border-white/10 pt-4 w-full max-w-[56ch]">
+                Desarrollado por{" "}
+                <strong className="text-white font-semibold">
+                  Itiers Flota · Itiers Data Sense
+                </strong>{" "}
+                · +20 años convirtiendo los datos de tu operación en ventaja
+                competitiva.
+              </p>
+            </section>
+
+            <aside className="lg:col-span-5 animate-fade-in">
+              <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#0B1117] shadow-2xl">
+                <img
+                  src={HERO_IMAGE_PATH}
+                  alt="Camión de flota industrial con líneas de telemetría y flujo de datos"
+                  className="w-full h-[220px] sm:h-[290px] lg:h-auto lg:aspect-[4/3] object-cover object-center block"
+                />
+                <div
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B1117]/80 via-transparent to-[#0B1117]/20"
+                  aria-hidden="true"
+                />
+                <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-xs text-slate-200/90">
+                  <span className="font-semibold">Sonia Osay</span>
+                  <span className="text-slate-300/85">
+                    Estrategia de IA · Operaciones y Flotas
                   </span>
-                </li>
-              ))}
-            </ol>
-          </aside>
+                </div>
+              </div>
+            </aside>
+          </div>
         </div>
       </main>
-
-      <footer className="w-full max-w-6xl mx-auto px-6 sm:px-8 py-5 border-t border-[#4D4D4D]/10 flex items-center justify-end">
-        <button
-          type="button"
-          onClick={onOpenPresenter}
-          aria-label="Acceso a Modo Presentador"
-          title="Modo Presentador"
-          className="min-h-[40px] min-w-[40px] rounded-lg inline-flex items-center justify-center text-[#4D4D4D]/45 hover:text-[#4D4D4D] hover:bg-[#F8F9FA] transition-colors cursor-pointer"
-        >
-          <Lock className="w-4 h-4" aria-hidden="true" />
-        </button>
-      </footer>
     </div>
   );
 }

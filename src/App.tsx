@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { PinModal } from "./components/PinModal";
-import { PresenterView } from "./components/PresenterView";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { QuizView } from "./components/QuizView";
 import { ResultView } from "./components/ResultView";
 import { WelcomeView } from "./components/WelcomeView";
@@ -10,8 +8,15 @@ import {
   resetSessionId,
   saveDiagnosticContact,
   saveDiagnosticResult,
+  trackFunnelEvent,
 } from "./services/diagnosticsService";
-import { calculateScore, getMaturityLevel } from "./utils/scoring";
+import {
+  calculateScore,
+  computeInternalLeadScore,
+  getMaturityLevel,
+  getTopBottlenecks,
+  getUrlLeadContext,
+} from "./utils/scoring";
 import type {
   AnswerValue,
   AppView,
@@ -24,6 +29,8 @@ function createEmptyAnswers(): Array<AnswerValue | null> {
 }
 
 export default function App() {
+  const leadContext = useMemo(() => getUrlLeadContext(), []);
+
   const [view, setView] = useState<AppView>(() => {
     if (typeof window === "undefined") return "welcome";
     const params = new URLSearchParams(window.location.search);
@@ -41,11 +48,18 @@ export default function App() {
     null,
   );
   const [isSubmittingResult, setIsSubmittingResult] = useState(false);
-  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
 
   useEffect(() => {
     document.body.dataset.view = view;
   }, [view]);
+
+  useEffect(() => {
+    trackFunnelEvent(sessionId, "visit", {
+      nombre: leadContext.nombre,
+      empresa: leadContext.empresa,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleStart = useCallback(() => {
     const freshId = resetSessionId();
@@ -53,6 +67,7 @@ export default function App() {
     setAnswers(createEmptyAnswers());
     setCurrentIndex(0);
     setResultRecord(null);
+    trackFunnelEvent(freshId, "start_quiz");
     setView("quiz");
   }, []);
 
@@ -85,9 +100,9 @@ export default function App() {
       try {
         const saved = await saveDiagnosticResult(sessionId, finalAnswers);
         setResultRecord(saved);
+        trackFunnelEvent(sessionId, "complete_quiz", { score: saved.score });
         setView("result");
       } catch {
-        // Fallback already saved locally inside saveDiagnosticResult
         const fallbackScore = calculateScore(finalAnswers);
         const levelDef = getMaturityLevel(fallbackScore);
         setResultRecord({
@@ -97,8 +112,10 @@ export default function App() {
           score: fallbackScore,
           level: levelDef.level,
           levelName: levelDef.name,
+          bottlenecks: getTopBottlenecks(finalAnswers, 3),
+          leadScore: computeInternalLeadScore(fallbackScore, finalAnswers, null),
           contactSubmitted: false,
-          isDemo: false,
+          emailSent: false,
         });
         setView("result");
       } finally {
@@ -112,27 +129,22 @@ export default function App() {
     async (contact: ContactSubmission) => {
       if (!resultRecord) return;
       const updated = await saveDiagnosticContact(resultRecord, contact);
+      trackFunnelEvent(sessionId, "submit_contact", {
+        priority: updated.leadScore.priority,
+      });
       setResultRecord(updated);
     },
-    [resultRecord],
+    [resultRecord, sessionId],
   );
 
-  const handlePinSuccess = useCallback(() => {
-    setIsPinModalOpen(false);
-    setView("presenter");
-  }, []);
-
-  const handleExitPresenter = useCallback(() => {
-    setView("welcome");
-  }, []);
+  const handleClickMeetingCta = useCallback(() => {
+    trackFunnelEvent(sessionId, "click_meeting_cta");
+  }, [sessionId]);
 
   return (
     <>
       {view === "welcome" && (
-        <WelcomeView
-          onStart={handleStart}
-          onOpenPresenter={() => setIsPinModalOpen(true)}
-        />
+        <WelcomeView leadContext={leadContext} onStart={handleStart} />
       )}
 
       {view === "quiz" && (
@@ -152,21 +164,12 @@ export default function App() {
       {view === "result" && resultRecord && (
         <ResultView
           record={resultRecord}
+          leadContext={leadContext}
           onSubmitContact={handleSubmitContact}
+          onClickMeetingCta={handleClickMeetingCta}
           onRestart={handleStart}
-          onOpenPresenter={() => setIsPinModalOpen(true)}
         />
       )}
-
-      {view === "presenter" && (
-        <PresenterView onExit={handleExitPresenter} />
-      )}
-
-      <PinModal
-        isOpen={isPinModalOpen}
-        onClose={() => setIsPinModalOpen(false)}
-        onSuccess={handlePinSuccess}
-      />
     </>
   );
 }
